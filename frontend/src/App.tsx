@@ -6,11 +6,15 @@ import StudentPage from './pages/StudentPage'
 import ReviewPage from './pages/ReviewPage'
 import RegistrarPage from './pages/RegistrarPage'
 import AuditPage from './pages/AuditPage'
+import BasketPage from './pages/BasketPage'
+import RegistryConsolePage from './pages/RegistryConsolePage'
 import type { Role } from './types'
 
 const NAV: { key: string; label: string; roles: Role[] }[] = [
-  { key: 'student', label: '学生课单与归类候选', roles: ['student', 'counselor'] },
+  { key: 'student', label: '学生课单与归类候选（毕业预审）', roles: ['student', 'counselor'] },
+  { key: 'basket', label: '课篮·先修联修·学期登记', roles: ['student', 'counselor'] },
   { key: 'program', label: '培养方案与事实维护', roles: ['college_admin'] },
+  { key: 'registry', label: '教务登记模拟端（名额/例外/台账）', roles: ['college_admin', 'registrar'] },
   { key: 'review', label: '分要求审查与课程承诺', roles: ['requirement_reviewer'] },
   { key: 'registrar', label: '正式整审与异议更正', roles: ['registrar'] },
   { key: 'audit', label: '办理记录（时间线）', roles: ['student', 'counselor', 'college_admin', 'requirement_reviewer', 'registrar'] },
@@ -32,7 +36,7 @@ function Shell() {
     <div className="layout">
       <aside className="sidebar">
         <h1>履修与毕业预审</h1>
-        <div className="sub">候选路线：有条件认可 → 教务整份正式化</div>
+        <div className="sub">候选认可协议 + 先修/联修/学期登记模拟</div>
         {items.map((n) => (
           <button key={n.key} onClick={() => nav(`/${n.key}`)}>
             {n.label}
@@ -52,7 +56,9 @@ function Shell() {
         <Routes>
           <Route path="/" element={<Navigate to={items[0] ? `/${items[0].key}` : '/audit'} replace />} />
           <Route path="/student" element={<StudentPage />} />
+          <Route path="/basket" element={<BasketPage />} />
           <Route path="/program" element={<ProgramPage />} />
+          <Route path="/registry" element={<RegistryConsolePage />} />
           <Route path="/review" element={<ReviewPage />} />
           <Route path="/registrar" element={<RegistrarPage />} />
           <Route path="/audit" element={<AuditPage />} />

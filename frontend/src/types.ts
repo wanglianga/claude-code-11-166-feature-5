@@ -183,3 +183,286 @@ export interface AuditState {
   formal_reviews: FormalReview[]
   correction_todos: CorrectionTodo[]
 }
+
+// --------------------------------------------------------------------------- //
+// Feature 5: prerequisite / co-requisite / semester registration simulation
+// --------------------------------------------------------------------------- //
+export interface RegSection {
+  id: number
+  section_no: string
+  course_code: string
+  course_name: string
+  half_credits: number | null
+  credits: number | null
+  term: string
+  teacher: string | null
+  day_of_week: number
+  start_period: number
+  end_period: number
+  slot_text: string
+  room: string | null
+  capacity: number
+  enrolled: number
+  holding: number
+  remaining: number
+  active: boolean
+  already_enrolled?: boolean
+}
+
+export interface PrereqItem {
+  code: string
+  satisfied: boolean
+  state: 'passed' | 'in_progress' | 'failed' | 'unknown' | 'missing' | string
+  fact_id: number | null
+  term: string | null
+  attempt: number | null
+  recorded_day: number | null
+  detail: string
+}
+
+export interface PrereqEvidence {
+  course_code: string
+  mode: 'all' | 'any' | null
+  rule_cycle: string[] | null
+  items: PrereqItem[]
+  waived_by_exception_id: number | null
+  ok: boolean
+  reason: string
+}
+
+export interface PrereqRule {
+  id: number
+  course_code: string
+  term: string
+  mode: 'all' | 'any'
+  prereq_course_codes: string[]
+  active: boolean
+  note: string | null
+  created_day: number
+}
+
+export interface CoreqGroup {
+  id: number
+  code: string
+  title: string
+  term: string
+  member_codes: string[]
+  active: boolean
+  note: string | null
+  created_day: number
+}
+
+export interface RegComponent {
+  key: string
+  title: string
+  members: string[]
+  group_codes: string[]
+  is_coreq: boolean
+}
+
+export interface RegRulesResponse {
+  term: string
+  prereq_rules: PrereqRule[]
+  coreq_groups: CoreqGroup[]
+  components: RegComponent[]
+  prereq_cycles: string[][]
+  cycle_error: boolean
+}
+
+export interface ConflictPair {
+  a: { section_no: string; course_code: string; slot_text: string; source: string }
+  b: { section_no: string; course_code: string; slot_text: string; source: string }
+  reason: string
+}
+
+export interface RegGroupCheck {
+  key: string
+  title: string
+  is_coreq: boolean
+  group_codes: string[]
+  members: string[]
+  selected_codes: string[]
+  missing_members: string[]
+  sections: RegSection[]
+  prereq: Record<string, PrereqEvidence>
+  conflicts: ConflictPair[]
+  reasons: string[]
+  eligible: boolean
+  already_enrolled_all: boolean
+}
+
+export interface BasketReport {
+  student_id: number
+  term: string
+  groups: RegGroupCheck[]
+  conflicts: ConflictPair[]
+  problems: string[]
+  eligible_all: boolean
+  ledger: {
+    earned_half_credits: number
+    earned_credits: number
+    enrolled_half_credits: number
+    enrolled_credits: number
+    basket_half_credits: number
+    basket_credits: number
+  }
+  basket_count: number
+}
+
+export interface BasketItem {
+  id: number
+  student_id: number
+  term: string
+  section_id: number
+  added_day: number
+  note: string | null
+  section: RegSection
+}
+
+export interface RegEnrollment {
+  id: number
+  student_id: number
+  section_id: number
+  section_no: string | null
+  course_code: string
+  course_name: string
+  credits: number | null
+  half_credits: number | null
+  term: string
+  slot_text: string | null
+  room: string | null
+  teacher: string | null
+  group_key: string
+  batch_id: number | null
+  status: 'enrolled' | 'withdrawn' | string
+  created_day: number
+  withdrawn_day: number | null
+  withdraw_kind: string | null
+}
+
+export interface WithdrawalRecord {
+  id: number
+  enrollment_id: number
+  student_id: number
+  section_id: number
+  course_code: string
+  term: string
+  kind: string
+  reason: string | null
+  day: number
+  actor_id: number
+  created_at: string | null
+  student_name?: string
+}
+
+export interface PrereqException {
+  id: number
+  student_id: number
+  course_code: string
+  term: string
+  status: 'pending' | 'approved' | 'rejected' | 'revoked' | string
+  reason: string | null
+  requested_by: number
+  created_day: number
+  decided_by: number | null
+  decided_day: number | null
+  decision_note: string | null
+  revoked_by: number | null
+  revoked_day: number | null
+  revoke_note: string | null
+}
+
+export interface GroupRelease {
+  id: number
+  student_id: number
+  term: string
+  group_key: string
+  group_title: string | null
+  status: 'approved' | 'revoked' | string
+  reason: string
+  created_by: number
+  created_day: number
+  revoked_by: number | null
+  revoked_day: number | null
+  revoke_note: string | null
+}
+
+export interface GroupSubmission {
+  id: number
+  group_key: string
+  group_title: string
+  course_codes: string[]
+  section_ids: number[]
+  status: 'succeeded' | 'already_enrolled' | 'failed' | string
+  reasons: string[]
+  enrollment_ids: number[]
+  hold_ids: number[]
+  created_day: number
+}
+
+export interface SubmitBatch {
+  id: number
+  batch_no: string
+  student_id: number
+  term: string
+  protocol: string
+  client_submit_id: string
+  consent_partial: boolean
+  consent_group_keys: string[]
+  status: string
+  summary: Record<string, number>
+  created_day: number
+  created_at: string | null
+  groups: GroupSubmission[]
+}
+
+export interface SeatHold {
+  id: number
+  student_id: number
+  section_id: number
+  group_key: string | null
+  purpose: 'submit' | 'whole_rehearsal' | string
+  status: 'holding' | 'converted' | 'released' | string
+  reason: string | null
+  batch_id: number | null
+  created_day: number
+  resolved_day: number | null
+  student_name?: string
+  section_no?: string
+}
+
+export interface RegOverview {
+  term: string
+  basket: BasketItem[]
+  precheck: BasketReport
+  enrollments: RegEnrollment[]
+  withdrawals: WithdrawalRecord[]
+  exceptions: PrereqException[]
+  group_releases: GroupRelease[]
+  batches: SubmitBatch[]
+  holds: SeatHold[]
+}
+
+export interface SimOverview {
+  term: string
+  sections: RegSection[]
+  cycles: string[][]
+  batches: SubmitBatch[]
+  holds: SeatHold[]
+  withdrawals: WithdrawalRecord[]
+  exceptions_pending: PrereqException[]
+  group_releases: GroupRelease[]
+}
+
+export interface SectionRoster {
+  section: RegSection
+  roster: {
+    enrollment_id: number
+    student_id: number
+    username: string | null
+    display_name: string
+    group_key: string
+    batch_id: number | null
+    created_day: number
+  }[]
+}

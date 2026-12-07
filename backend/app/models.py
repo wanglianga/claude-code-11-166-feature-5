@@ -371,3 +371,315 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(80))
     detail: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# =========================================================================== #
+# Feature 5: prerequisite rules / co-requisite closed groups / semester
+# registration simulation (local-only, no real course-selection system).
+#
+# Three ledgers are kept strictly separate:
+#   BasketItem   - saved plan only (拟修), consumes no seat and grants no credit
+#   Enrollment   - formal registration in an actual teaching section (正式在册)
+#   GradeFact    - confirmed earned results (真实已得分), unchanged by registration
+# SeatHold and WithdrawalRecord are further separate ledgers for temporary seat
+# reservation and real withdrawal respectively.
+# =========================================================================== #
+REG_TERM = "2026-2"
+
+
+class PrereqRule(Base):
+    """College-defined prerequisite rule for one target course + term.
+
+    mode='all': every listed prerequisite course must have a CONFIRMED PASS
+    mode='any': at least one listed prerequisite course has a confirmed pass.
+    In-progress / pending-verification / failed / unknown facts never count.
+    A cycle in the prerequisite graph is a RULE ERROR (the engine reports it),
+    whereas a cycle in co-requisite relations is legal and collapses into one
+    indivisible closed group.
+    """
+
+    __tablename__ = "prereq_rules"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    course_code: Mapped[str] = mapped_column(String(30), index=True)  # target course
+    term: Mapped[str] = mapped_column(String(20), default=REG_TERM, index=True)
+    mode: Mapped[str] = mapped_column(String(10), default="all")  # all / any
+    prereq_codes: Mapped[str] = mapped_column(Text)  # comma-separated stable codes
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    note: Mapped[str | None] = mapped_column(String(300))
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    updated_day: Mapped[int] = mapped_column(Integer, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("course_code", "term", name="uq_prereq_course_term"),
+        CheckConstraint("mode in ('all','any')", name="ck_prereq_mode"),
+    )
+
+
+class CoReqGroup(Base):
+    """A college-defined same-term co-requisite group: every member course must
+    be registered together and the group can never be split. Overlapping groups
+    are merged by union-find into one closed component (so A<->B and A-B-C
+    cycles are solvable as one inseparable set)."""
+
+    __tablename__ = "coreq_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    term: Mapped[str] = mapped_column(String(20), default=REG_TERM, index=True)
+    member_codes: Mapped[str] = mapped_column(Text)  # comma-separated course codes
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    note: Mapped[str | None] = mapped_column(String(300))
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ClassSection(Base):
+    """An actual teaching class of a course in a term: a fixed weekly time slot
+    and finite seat capacity. Slots use day_of_week (1=Mon ... 7=Sun) plus
+    inclusive period numbers; two sections overlap iff same day and their
+    period ranges intersect."""
+
+    __tablename__ = "class_sections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    section_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    course_code: Mapped[str] = mapped_column(String(30), index=True)
+    term: Mapped[str] = mapped_column(String(20), default=REG_TERM, index=True)
+    teacher: Mapped[str | None] = mapped_column(String(120))
+    day_of_week: Mapped[int] = mapped_column(Integer)
+    start_period: Mapped[int] = mapped_column(Integer)
+    end_period: Mapped[int] = mapped_column(Integer)
+    room: Mapped[str | None] = mapped_column(String(80))
+    capacity: Mapped[int] = mapped_column(Integer)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+
+    __table_args__ = (
+        CheckConstraint("day_of_week between 1 and 7", name="ck_section_day"),
+        CheckConstraint("start_period >= 1 and end_period >= start_period",
+                         name="ck_section_periods"),
+        CheckConstraint("capacity >= 0", name="ck_section_capacity"),
+    )
+
+
+class BasketItem(Base):
+    """One saved basket line pointing at a concrete teaching section. The basket
+    is a saved PLAN only: it never holds seats and never adds earned credits."""
+
+    __tablename__ = "basket_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    term: Mapped[str] = mapped_column(String(20), default=REG_TERM, index=True)
+    section_id: Mapped[int] = mapped_column(ForeignKey("class_sections.id"))
+    added_day: Mapped[int] = mapped_column(Integer, default=0)
+    note: Mapped[str | None] = mapped_column(String(200))
+
+    __table_args__ = (
+        UniqueConstraint("student_id", "section_id", name="uq_basket_student_section"),
+    )
+
+
+class PrereqException(Base):
+    """Scoped prerequisite exception granted by the college. The scope is
+    deliberately narrow: ONE student + ONE target course + ONE term. It only
+    waives the prerequisite gate; it does not add credits and does not bypass
+    co-requisite grouping, time conflicts or seat limits. Decisions and
+    revocations are retained as evidence."""
+
+    __tablename__ = "prereq_exceptions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    course_code: Mapped[str] = mapped_column(String(30), index=True)
+    term: Mapped[str] = mapped_column(String(20), default=REG_TERM)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    # pending / approved / rejected / revoked
+    reason: Mapped[str | None] = mapped_column(Text)
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_day: Mapped[int | None] = mapped_column(Integer)
+    decision_note: Mapped[str | None] = mapped_column(String(300))
+    revoked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    revoked_day: Mapped[int | None] = mapped_column(Integer)
+    revoke_note: Mapped[str | None] = mapped_column(String(300))
+
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('pending','approved','rejected','revoked')",
+            name="ck_exception_status",
+        ),
+        Index("ix_exception_scope", "student_id", "course_code", "term"),
+    )
+
+
+class GroupRelease(Base):
+    """College confirmation that the co-requisite binding of a closed component
+    is released for this student + term (e.g. the college confirms dropping B
+    while keeping A is acceptable). Scoped and revocable."""
+
+    __tablename__ = "group_releases"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    term: Mapped[str] = mapped_column(String(20), default=REG_TERM)
+    group_key: Mapped[str] = mapped_column(String(120))
+    group_title: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), default="approved")  # approved/revoked
+    reason: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    revoked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    revoked_day: Mapped[int | None] = mapped_column(Integer)
+    revoke_note: Mapped[str | None] = mapped_column(String(300))
+
+
+class SubmitBatch(Base):
+    """One formal submission under the platform's single chosen protocol:
+    register per indivisible co-requisite closed component, with the student's
+    explicit acknowledgement of partial success and of the group list.
+    ``client_submit_id`` is the idempotency key so an unknown reply can be
+    resolved by querying the batch number instead of occupying seats again."""
+
+    __tablename__ = "submit_batches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_no: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    term: Mapped[str] = mapped_column(String(20), default=REG_TERM)
+    protocol: Mapped[str] = mapped_column(String(40), default="grouped_partial")
+    client_submit_id: Mapped[str] = mapped_column(String(80))
+    consent_partial: Mapped[bool] = mapped_column(Boolean, default=False)
+    consent_groups_json: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="completed")
+    # completed (all groups settled) / all_failed; per-group status lives below
+    summary_json: Mapped[str | None] = mapped_column(Text)
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    group_results: Mapped[list["GroupSubmission"]] = relationship(
+        back_populates="batch", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("student_id", "client_submit_id", name="uq_submit_idem"),
+    )
+
+
+class GroupSubmission(Base):
+    """Outcome of ONE closed component inside a batch. Every attempt is kept —
+    a failed group (e.g. A blocked by an in-progress prerequisite) remains as
+    the old rejection basis even after a later approved exception succeeds."""
+
+    __tablename__ = "group_submissions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("submit_batches.id"), index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    group_key: Mapped[str] = mapped_column(String(120), index=True)
+    group_title: Mapped[str] = mapped_column(String(200))
+    course_codes_json: Mapped[str] = mapped_column(Text)
+    section_ids_json: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(30))  # succeeded / already_enrolled / failed
+    reasons_json: Mapped[str | None] = mapped_column(Text)
+    enrollment_ids_json: Mapped[str | None] = mapped_column(Text)
+    hold_ids_json: Mapped[str | None] = mapped_column(Text)
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+
+    batch: Mapped[SubmitBatch] = relationship(back_populates="group_results")
+
+
+class SeatHold(Base):
+    """Temporary seat reservation ledger, recorded separately from formal
+    enrollments and real withdrawals.
+
+    purpose='submit'          : created and converted to Enrollment inside the
+                                same atomic group transaction (lifecycle kept)
+    purpose='whole_rehearsal' : the all-or-nothing basket boundary rehearsal;
+                                every hold is released when the whole basket is
+                                not ready (or after a successful dry run).
+    """
+
+    __tablename__ = "seat_holds"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    section_id: Mapped[int] = mapped_column(ForeignKey("class_sections.id"), index=True)
+    batch_id: Mapped[int | None] = mapped_column(ForeignKey("submit_batches.id"))
+    group_key: Mapped[str | None] = mapped_column(String(120))
+    purpose: Mapped[str] = mapped_column(String(30), default="submit")
+    status: Mapped[str] = mapped_column(String(20), default="holding")
+    # holding / converted / released
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    resolved_day: Mapped[int | None] = mapped_column(Integer)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('holding','converted','released')", name="ck_hold_status"
+        ),
+        CheckConstraint(
+            "purpose in ('submit','whole_rehearsal')", name="ck_hold_purpose"
+        ),
+    )
+
+
+class Enrollment(Base):
+    """Formal in-term registration (正式在册) in a concrete teaching section.
+    This is NOT an earned credit: the student's real results remain the
+    GradeFact ledger, and next-term courses have no passing grade yet."""
+
+    __tablename__ = "enrollments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    section_id: Mapped[int] = mapped_column(ForeignKey("class_sections.id"), index=True)
+    course_code: Mapped[str] = mapped_column(String(30), index=True)
+    term: Mapped[str] = mapped_column(String(20), default=REG_TERM, index=True)
+    group_key: Mapped[str] = mapped_column(String(120), index=True)
+    batch_id: Mapped[int | None] = mapped_column(ForeignKey("submit_batches.id"))
+    group_submission_id: Mapped[int | None] = mapped_column(
+        ForeignKey("group_submissions.id")
+    )
+    status: Mapped[str] = mapped_column(String(20), default="enrolled")  # enrolled/withdrawn
+    created_day: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    withdrawn_day: Mapped[int | None] = mapped_column(Integer)
+    withdraw_kind: Mapped[str | None] = mapped_column(String(40))
+
+    __table_args__ = (
+        Index(
+            "uq_enrollment_live", "student_id", "section_id", unique=True,
+            sqlite_where=text("status = 'enrolled'"),
+        ),
+        CheckConstraint("status in ('enrolled','withdrawn')", name="ck_enrollment_status"),
+    )
+
+
+class WithdrawalRecord(Base):
+    """Real withdrawal ledger — distinct from SeatHold release and from the
+    Enrollment status flip. Kinds:
+      student_withdraw   : the student initiated withdrawal of one member
+      cascade_withdraw   : co-requisite integrity forced the whole closed group out
+      replacement        : old section withdrawn while a legal replacement
+                           section of the same course is registered
+      college_release    : withdrawn under an approved college group release
+    """
+
+    __tablename__ = "withdrawal_records"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    enrollment_id: Mapped[int] = mapped_column(ForeignKey("enrollments.id"), index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    section_id: Mapped[int] = mapped_column(ForeignKey("class_sections.id"))
+    course_code: Mapped[str] = mapped_column(String(30))
+    term: Mapped[str] = mapped_column(String(20), default=REG_TERM)
+    kind: Mapped[str] = mapped_column(String(40))
+    reason: Mapped[str | None] = mapped_column(Text)
+    day: Mapped[int] = mapped_column(Integer, default=0)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+

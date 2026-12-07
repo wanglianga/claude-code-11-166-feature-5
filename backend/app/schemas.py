@@ -251,3 +251,113 @@ class AuditLogOut(BaseModel):
     action: str
     detail: str
     model_config = {"from_attributes": True}
+
+
+# --------------------------------------------------------------------------- #
+# Feature 5: prerequisite / co-requisite / semester registration simulation
+# --------------------------------------------------------------------------- #
+REG_TERM_DEFAULT = "2026-2"
+
+
+class BasketAddIn(BaseModel):
+    student_id: int
+    section_id: int
+    day: int = 0
+
+
+class BasketGroupAddIn(BaseModel):
+    student_id: int
+    group_code: str
+    term: str = REG_TERM_DEFAULT
+    day: int = 0
+
+
+class BasketPrecheckIn(BaseModel):
+    student_id: int
+    term: str = REG_TERM_DEFAULT
+
+
+class WholeRehearsalIn(BaseModel):
+    student_id: int
+    term: str = REG_TERM_DEFAULT
+    day: int = 0
+
+
+class RegistrationSubmitIn(BaseModel):
+    student_id: int
+    term: str = REG_TERM_DEFAULT
+    client_submit_id: str | None = None
+    consent_partial: bool = False
+    consent_group_keys: list[str] = Field(default_factory=list)
+    day: int = 0
+
+
+class WithdrawIn(BaseModel):
+    reason: str | None = None
+    resolution: str = "cascade"  # cascade / replace
+    new_section_id: int | None = None
+    day: int = 0
+
+
+class ExceptionApplyIn(BaseModel):
+    student_id: int
+    course_code: str
+    term: str = REG_TERM_DEFAULT
+    reason: str | None = None
+    day: int = 0
+
+
+class ExceptionDecisionIn(BaseModel):
+    approve: bool
+    note: str | None = None
+    day: int = 0
+
+
+class ExceptionRevokeIn(BaseModel):
+    note: str | None = None
+    day: int = 0
+
+
+class GroupReleaseIn(BaseModel):
+    student_id: int
+    term: str = REG_TERM_DEFAULT
+    group_key: str
+    group_title: str | None = None
+    reason: str
+    day: int = 0
+
+
+class GroupReleaseRevokeIn(BaseModel):
+    note: str | None = None
+    day: int = 0
+
+
+class PrereqRuleIn(BaseModel):
+    course_code: str
+    mode: str = "all"  # all / any
+    prereq_course_codes: list[str] = Field(min_length=1)
+    term: str = REG_TERM_DEFAULT
+    note: str | None = None
+    day: int = 0
+
+
+class CoReqGroupIn(BaseModel):
+    code: str
+    title: str
+    member_codes: list[str] = Field(min_length=2)
+    term: str = REG_TERM_DEFAULT
+    note: str | None = None
+    day: int = 0
+
+
+class SectionIn(BaseModel):
+    section_no: str
+    course_code: str
+    term: str = REG_TERM_DEFAULT
+    teacher: str | None = None
+    day_of_week: int = Field(ge=1, le=7)
+    start_period: int = Field(ge=1)
+    end_period: int = Field(ge=1)
+    room: str | None = None
+    capacity: int = Field(ge=0)
+    day: int = 0

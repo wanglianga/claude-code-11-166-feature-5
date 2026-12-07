@@ -37,6 +37,14 @@ def auth(client):
         "elec_reviewer": login(client, "wuxx"),
         "sub_reviewer": login(client, "sunqt"),
         "registrar": login(client, "zhengjw"),
+        # feature 5 registration simulation accounts
+        "heyao": login(client, "heyao"),
+        "chenmo": login(client, "chenmo"),
+        "gaofei": login(client, "gaofei"),
+        "sulin": login(client, "sulin"),
+        "tuiyu": login(client, "tuiyu"),
+        "luyao": login(client, "luyao"),
+        "anqing": login(client, "anqing"),
     }
 
 
